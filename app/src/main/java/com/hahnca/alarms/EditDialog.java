@@ -6,7 +6,10 @@ import android.graphics.Color;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.Editable;
+import android.text.SpannableString;
 import android.text.TextWatcher;
+import android.text.style.BackgroundColorSpan;
+import android.text.style.ForegroundColorSpan;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -26,6 +29,7 @@ import android.widget.TextView;
  */
 final class EditDialog extends Dialog {
   private static final int TIME_EDITING_BG = 0xFF37474F;
+  private static final int NEXT_DIGIT_BG = 0xFFFFD54F;  // the time's own amber, so the digit reads as inverted
   private static final int ON_BG = 0xFF1565C0;
   private static final int OFF_BG = 0xFF616161;
   private static final int SKIP_BG = 0xFFE0E0E0;    // light grey + dark red: legible, and unlike Off
@@ -222,9 +226,20 @@ final class EditDialog extends Dialog {
 
   private void editTime() {
     closeName();
-    digits = AlarmMath.hhmm(alarm.h, alarm.m).replace(":", "");  // full, so the first digit typed starts over
+    digits = "";  // shows 00:00; the alarm keeps its time until four digits are in
     time.setBackgroundColor(TIME_EDITING_BG);
+    showDigits();
+    showUntil();
     keypad.setVisibility(LinearLayout.VISIBLE);
+  }
+
+  /** The entry so far ("07:00"), the place the next digit goes in black on amber. */
+  private void showDigits() {
+    SpannableString s = new SpannableString(AlarmMath.show(digits));
+    int i = AlarmMath.nextPlace(digits);
+    s.setSpan(new BackgroundColorSpan(NEXT_DIGIT_BG), i, i + 1, 0);
+    s.setSpan(new ForegroundColorSpan(Color.BLACK), i, i + 1, 0);
+    time.setText(s);
   }
 
   /** Leaves time entry; an unfinished entry is dropped and the alarm's time shown again. */
@@ -238,7 +253,7 @@ final class EditDialog extends Dialog {
 
   private void typed(char d) {
     digits = AlarmMath.typeDigit(digits, d);
-    time.setText(AlarmMath.show(digits));
+    showDigits();
     showUntil();
     if (digits.length() < 4) return;
     alarm.h = Integer.parseInt(digits.substring(0, 2));
@@ -249,7 +264,7 @@ final class EditDialog extends Dialog {
   /** Backspace: drops the last digit typed. The alarm keeps its time until four digits are in again. */
   private void back() {
     digits = AlarmMath.backspace(digits);
-    time.setText(AlarmMath.show(digits));
+    showDigits();
     showUntil();
   }
 

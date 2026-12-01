@@ -53,10 +53,12 @@ final class AlarmMath {
 
   /**
    * Time entry: digits fill "HHMM" left to right. A digit typed when all four are in starts over;
+   * a first digit above 2 is taken as the hour's second digit ("7" -> "07");
    * a digit that can't lead to a valid 24-hour time is ignored.
    */
   static String typeDigit(String buf, char d) {
     String next = (buf.length() == 4 ? "" : buf) + d;
+    if (next.length() == 1 && d > '2') next = "0" + d;
     return validPrefix(next) ? next : buf;
   }
 
@@ -82,10 +84,16 @@ final class AlarmMath {
     return s.length() < 3 || s.charAt(2) <= '5';
   }
 
-  /** A partial entry as "07:3_". */
+  /** A partial entry as "07:30", the places not typed yet as 0 ("07:00"). */
   static String show(String buf) {
-    String p = (buf + "____").substring(0, 4);
+    String p = (buf + "0000").substring(0, 4);
     return p.substring(0, 2) + ":" + p.substring(2);
+  }
+
+  /** Where in show()'s "HH:MM" the next digit typed goes; with all four in, the first (it starts over). */
+  static int nextPlace(String buf) {
+    int n = buf.length() % 4;
+    return n < 2 ? n : n + 1;  // past the colon
   }
 
   static String hhmm(int h, int m) {
@@ -97,11 +105,14 @@ final class AlarmMath {
     for (char d : "0730".toCharArray()) b = typeDigit(b, d);
     check(b.equals("0730"), "typed 0730 -> " + b);
     check(typeDigit("0730", '1').equals("1"), "a digit after four starts over");
-    check(typeDigit("0730", '7').equals("0730"), "an impossible first digit is ignored, entry kept");
+    check(typeDigit("0730", '7').equals("07") && typeDigit("", '3').equals("03"), "first digit above 2 -> 0 then it");
+    check(typeDigit("", '2').equals("2"), "first digit 2 stays the hour's tens");
     check(typeDigit("2", '5').equals("2"), "hour 25 ignored");
     check(typeDigit("23", '6').equals("23"), "minute 6x ignored");
     check(typeDigit("235", '9').equals("2359"), "23:59 ok");
-    check(show("07").equals("07:__") && show("").equals("__:__"), "show");
+    check(show("07").equals("07:00") && show("").equals("00:00") && show("073").equals("07:30"), "show");
+    check(nextPlace("") == 0 && nextPlace("0") == 1 && nextPlace("07") == 3 && nextPlace("073") == 4
+        && nextPlace("0730") == 0, "nextPlace skips the colon and wraps when full");
     check(backspace("0730").equals("073") && backspace("").equals(""), "backspace");
     check(typeDigit(backspace("0730"), '5').equals("0735"), "backspace then retype the last digit");
     check(typeDigit(backspace(backspace("2")), '1').equals("1"), "backspace past the start is harmless");
