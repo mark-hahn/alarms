@@ -141,7 +141,10 @@ final class EditDialog extends Dialog {
       dismiss();
     });
     findViewById(R.id.close).setOnClickListener(v -> dismiss());
-    setOnDismissListener(d -> closeName());
+    setOnDismissListener(d -> {
+      closeName();
+      closeTime();  // Close, Back, a tap outside: a half-typed time is kept as shown
+    });
   }
 
   @Override
@@ -226,7 +229,7 @@ final class EditDialog extends Dialog {
 
   private void editTime() {
     closeName();
-    digits = "";  // shows 00:00; the alarm keeps its time until four digits are in
+    digits = "";  // shows 00:00; the alarm keeps its time until a digit is typed and the entry closed, or four are in
     time.setBackgroundColor(TIME_EDITING_BG);
     showDigits();
     showUntil();
@@ -242,9 +245,14 @@ final class EditDialog extends Dialog {
     time.setText(s);
   }
 
-  /** Leaves time entry; an unfinished entry is dropped and the alarm's time shown again. */
+  /**
+   * Leaves time entry. A half-typed time is saved as the display shows it ("7" -> 07:00);
+   * with nothing typed the alarm keeps its time.
+   */
   private void closeTime() {
+    String entry = digits;
     digits = null;
+    if (entry != null && !entry.isEmpty() && entry.length() < 4) saveEntry(entry);  // four in: already saved
     time.setBackgroundColor(Color.TRANSPARENT);
     time.setText(AlarmMath.hhmm(alarm.h, alarm.m));
     keypad.setVisibility(LinearLayout.GONE);
@@ -255,13 +263,18 @@ final class EditDialog extends Dialog {
     digits = AlarmMath.typeDigit(digits, d);
     showDigits();
     showUntil();
-    if (digits.length() < 4) return;
-    alarm.h = Integer.parseInt(digits.substring(0, 2));
-    alarm.m = Integer.parseInt(digits.substring(2));
+    if (digits.length() == 4) saveEntry(digits);
+  }
+
+  /** Sets the alarm to the entry as AlarmMath.show draws it, the places not typed as 0. */
+  private void saveEntry(String entry) {
+    String t = AlarmMath.show(entry);
+    alarm.h = Integer.parseInt(t.substring(0, 2));
+    alarm.m = Integer.parseInt(t.substring(3));
     save(true);
   }
 
-  /** Backspace: drops the last digit typed. The alarm keeps its time until four digits are in again. */
+  /** Backspace: drops the last digit typed. Nothing is saved until four digits are in or the entry closes. */
   private void back() {
     digits = AlarmMath.backspace(digits);
     showDigits();

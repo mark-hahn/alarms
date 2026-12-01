@@ -45,7 +45,7 @@ installs over usbipd.
     the next full hour, every day, and opens it), SNOOZE / STOP row (dimmed unless ringing), and the
     system-wide next alarm (`getNextAlarmClock`, so Clock-app alarms count; weekday when not today).
 - **EditDialog** — live edits, no save button: name (EditText that is only focusable after a
-  tap), time (text; tap opens the dialog's own big keypad with a backspace key right of 0, entry rules in AlarmMath; the time then reads 00:00 and fills left to right, the place the next digit goes in black on amber (`AlarmMath.nextPlace`); the alarm keeps its old time until all four are in), day
+  tap), time (text; tap opens the dialog's own big keypad with a backspace key right of 0, entry rules in AlarmMath; the time then reads 00:00 and fills left to right, the place the next digit goes in black on amber (`AlarmMath.nextPlace`); saved when all four are in, or as shown ("7" -> 07:00) when the entry closes half typed (Close, Back, tap on name or On/Off); nothing typed keeps the old time), day
   checkboxes + All Days, a "Next alarm: h hrs and m mins" row ("1 hr", "1 min" in the singular) under the time, with "Skipping next." in red above it while skipping (kept at full strength although the rest is dimmed: `showEnabled` dims body's children one by one; the tick calls it again when the skip ends, so Off button, note and dimming clear by themselves) (redrawn every second by
   a Handler tick from `onStart` to `onStop`; minutes round up like subtracting clock faces; "none"
   when Off or no day ticked; gray dashes while a typed time is unfinished), then a button row: On/Off (its label is the alarm's state; while Off the
