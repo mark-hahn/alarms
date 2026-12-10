@@ -30,7 +30,7 @@ import java.util.Locale;
 /**
  * Two screens (layout main.xml). While an alarm rings or is snoozed (locked or unlocked): the
  * snooze/stop screen — four equal 25% rows (clock, alarm name, snooze countdown, SNOOZE / STOP).
- * While ringing, tapping anywhere outside STOP snoozes; while snoozing, SNOOZE restarts the timer,
+ * While ringing, tapping anywhere outside STOP snoozes; while snoozing, SNOOZE adds 10 min,
  * STOP ends the snooze and closes the app, and Back / Home / screen-off close the screen while
  * keeping the snooze running. Otherwise (unlocked): the alarm list (tap a line to edit it), +, and
  * the next alarm.
@@ -77,7 +77,7 @@ public class MainActivity extends Activity {
     next = findViewById(R.id.next);
     list = findViewById(R.id.list);
 
-    // While ringing, tapping anywhere outside STOP snoozes; while snoozing, only SNOOZE restarts it.
+    // While ringing, tapping anywhere outside STOP snoozes; while snoozing, only SNOOZE adds time.
     alert.setOnClickListener(v -> {
       if (AlarmService.isRinging()) snooze();
     });
@@ -134,7 +134,7 @@ public class MainActivity extends Activity {
     super.onDestroy();
   }
 
-  /** Snoozes the ringing alarm, or restarts the snooze timer when already snoozing. */
+  /** Snoozes the ringing alarm, or adds another SNOOZE_MIN to the snooze when already snoozing. */
   private void snooze() {
     long until = System.currentTimeMillis() + AlarmService.SNOOZE_MIN * 60_000L;
     if (AlarmService.isRinging()) {
@@ -146,7 +146,7 @@ public class MainActivity extends Activity {
     }
     Alarm s = Alarm.snoozed(this);
     if (s != null) {
-      Alarm.snooze(this, Collections.singleton(s.id), until);
+      Alarm.snooze(this, Collections.singleton(s.id), s.at + AlarmService.SNOOZE_MIN * 60_000L);
       onTick();
     }
   }

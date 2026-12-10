@@ -41,7 +41,7 @@ installs over usbipd.
     four equal 25% rows — current `TextClock`, alarm name (ringing alarms joined with `", "`, or the snoozed
     alarm's name; blank if unnamed), snooze countdown (`M:SS`, blank while ringing), and side-by-side
     SNOOZE / STOP buttons. While ringing, tapping anywhere outside STOP snoozes; while snoozing, only
-    SNOOZE restarts the timer (+10 min). STOP stops the ring or ends the snooze (`Alarm.unsnooze`) and
+    each SNOOZE press adds 10 min to the snooze time. STOP stops the ring or ends the snooze (`Alarm.unsnooze`) and
     finishes the activity (never returns to the list). Back removes the screen to reveal what was
     underneath (keeping any snooze running). If `EditDialog` is open when an alarm rings, it is
     dismissed (saving edits via its dismiss listener).
