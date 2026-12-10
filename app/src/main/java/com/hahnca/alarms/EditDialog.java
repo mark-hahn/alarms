@@ -229,7 +229,8 @@ final class EditDialog extends Dialog {
 
   private void editTime() {
     closeName();
-    digits = "";  // shows 00:00; the alarm keeps its time until a digit is typed and the entry closed, or four are in
+    // Start with the current alarm time (4 digits): closing unchanged keeps it, typing a digit starts over.
+    digits = AlarmMath.hhmm(alarm.h, alarm.m).replace(":", "");
     time.setBackgroundColor(TIME_EDITING_BG);
     showDigits();
     showUntil();

@@ -8,6 +8,7 @@ import android.graphics.Color;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.SpannableString;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
 import android.text.TextUtils;
@@ -18,8 +19,6 @@ import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.LinearLayout;
 import android.widget.TextView;
-import android.window.OnBackInvokedCallback;
-import android.window.OnBackInvokedDispatcher;
 
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -32,8 +31,9 @@ import java.util.Locale;
  * Two screens (layout main.xml). While an alarm rings or is snoozed (locked or unlocked): the
  * snooze/stop screen — four equal 25% rows (clock, alarm name, snooze countdown, SNOOZE / STOP).
  * While ringing, tapping anywhere outside STOP snoozes; while snoozing, SNOOZE restarts the timer,
- * STOP ends the snooze and closes the app, and Back does nothing. Otherwise (unlocked): the alarm
- * list (tap a line to edit it), +, and the next alarm.
+ * STOP ends the snooze and closes the app, and Back / Home / screen-off close the screen while
+ * keeping the snooze running. Otherwise (unlocked): the alarm list (tap a line to edit it), +, and
+ * the next alarm.
  *
  * The manifest lets it draw over the lock screen so a ringing alarm can take over the phone, but it
  * must never stay there otherwise: it closes once stopped, when it is stopped (screen off or Home
@@ -41,24 +41,24 @@ import java.util.Locale;
  */
 public class MainActivity extends Activity {
   private static final float OFF_ROW_ALPHA = 0.3f;
+  private static final int AMBER = 0xFFFFD54F;
   private static final int SKIP_RED = 0xFFFF5252;
   private static final int DAY_ON = Color.WHITE;
   private static final int DAY_OFF = 0xFF616161;
+  private static final String NEXT_PREFIX = "Next Alarm:";
 
   /** Resumed instance, main thread only (same process as AlarmService). */
   static MainActivity current;
 
   private final Handler handler = new Handler(Looper.getMainLooper());
   private final Runnable tick = this::onTick;
-  // Back does nothing on the snooze/stop screen (OnBackInvokedCallback is required on targetSdk 36).
-  private final OnBackInvokedCallback blockBack = () -> {};
   private KeyguardManager keyguard;
-  private boolean backBlocked;
   private boolean wasAlert;
   private View alert;
   private View home;
   private TextView alertName;
   private TextView countdown;
+  private TextView nextTitle;
   private TextView next;
   private LinearLayout list;
   private EditDialog dialog;
@@ -73,6 +73,7 @@ public class MainActivity extends Activity {
     home = findViewById(R.id.home);
     alertName = findViewById(R.id.alertName);
     countdown = findViewById(R.id.countdown);
+    nextTitle = findViewById(R.id.nextTitle);
     next = findViewById(R.id.next);
     list = findViewById(R.id.list);
 
@@ -129,7 +130,6 @@ public class MainActivity extends Activity {
 
   @Override
   protected void onDestroy() {
-    setBackBlocked(false);
     if (dialog != null) dialog.dismiss();
     super.onDestroy();
   }
@@ -163,17 +163,6 @@ public class MainActivity extends Activity {
       Alarm.unsnooze(this);
       finish();
     }
-  }
-
-  private void setBackBlocked(boolean block) {
-    if (block == backBlocked) return;
-    if (block) {
-      getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
-          OnBackInvokedDispatcher.PRIORITY_DEFAULT, blockBack);
-    } else {
-      getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(blockBack);
-    }
-    backBlocked = block;
   }
 
   private void edit(Alarm a) {
@@ -212,7 +201,7 @@ public class MainActivity extends Activity {
       label.setEllipsize(TextUtils.TruncateAt.END);
       top.addView(label, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
       TextView time = text(AlarmMath.hhmm(a.h, a.m), 42,
-          skipping ? SKIP_RED : a.days == 0 ? Color.GRAY : 0xFFFFD54F);
+          skipping ? SKIP_RED : a.days == 0 ? Color.GRAY : AMBER);
       time.setPadding(dp(12), 0, 0, 0);
       top.addView(time);
       row.addView(top);
@@ -261,7 +250,6 @@ public class MainActivity extends Activity {
       return 0;
     }
     wasAlert = alertNow;
-    setBackBlocked(alertNow);
 
     if (alertNow) {
       if (dialog != null && dialog.isShowing()) dialog.dismiss();
@@ -285,13 +273,31 @@ public class MainActivity extends Activity {
     // The system-wide next alarm, so alarms set in the Clock app show here too.
     AlarmManager.AlarmClockInfo a = getSystemService(AlarmManager.class).getNextAlarmClock();
     if (a == null) {
+      nextTitle.setText(nextTitleText(""));
       next.setText("None");
     } else {
       long t = a.getTriggerTime();
+      nextTitle.setText(nextTitleText(namesAt(t)));
       String when = new SimpleDateFormat("EEE HH:mm", Locale.getDefault()).format(new Date(t));
       next.setText(when + " in " + AlarmMath.durationText(t, now));
     }
     return 1000;
+  }
+
+  private CharSequence nextTitleText(String name) {
+    String s = name.isEmpty() ? NEXT_PREFIX : NEXT_PREFIX + " " + name;
+    SpannableString span = new SpannableString(s);
+    span.setSpan(new ForegroundColorSpan(AMBER), 0, NEXT_PREFIX.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+    return span;
+  }
+
+  /** Names of our alarms scheduled for {@code at} (empty if unnamed or from another app). */
+  private String namesAt(long at) {
+    List<String> names = new ArrayList<>();
+    for (Alarm a : Alarm.load(this)) {
+      if (a.at == at && !a.name.isEmpty()) names.add(a.name);
+    }
+    return TextUtils.join(", ", names);
   }
 
   /** Names of the alarms sounding now (several can be due at once); unnamed ones add nothing. */

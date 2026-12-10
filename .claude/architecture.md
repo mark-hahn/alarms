@@ -42,17 +42,17 @@ installs over usbipd.
     alarm's name; blank if unnamed), snooze countdown (`M:SS`, blank while ringing), and side-by-side
     SNOOZE / STOP buttons. While ringing, tapping anywhere outside STOP snoozes; while snoozing, only
     SNOOZE restarts the timer (+10 min). STOP stops the ring or ends the snooze (`Alarm.unsnooze`) and
-    finishes the activity (never returns to the list). Back does nothing (blocked via `OnBackInvokedCallback`,
-    since `targetSdk 36` ignores `onBackPressed()`). If `EditDialog` is open when an alarm rings, it is
+    finishes the activity (never returns to the list). Back removes the screen to reveal what was
+    underneath (keeping any snooze running). If `EditDialog` is open when an alarm rings, it is
     dismissed (saving edits via its dismiss listener).
   - `home` (unlocked, neither ringing nor snoozed): scrolling alarm list, two lines per alarm (name + time;
     then Su..Sa with the alarm's days bright and the others dim; a skipping alarm gets a third line,
     "Skipping next.", and all its text red; an Off alarm's whole row is greyed out; `nextSkipEnd` makes
     the tick rebuild the list when the skipped time passes; tap a row: EditDialog), `+` (adds "New Alarm"
     at the next full hour, every day, and opens it), and the system-wide next alarm (`getNextAlarmClock`,
-    so Clock-app alarms count; two lines: `"Next Alarm:"` and `"EEE HH:mm in h hrs and m mins"`).
+    so Clock-app alarms count; two lines: `"Next Alarm:"` in amber + our alarm's name in white, and `"EEE HH:mm in h hrs and m mins"` in white).
 - **EditDialog** — live edits, no save button: name (EditText that is only focusable after a
-  tap), time (text; tap opens the dialog's own big keypad with a backspace key right of 0, entry rules in AlarmMath; the time then reads 00:00 and fills left to right, the place the next digit goes in black on amber (`AlarmMath.nextPlace`); saved when all four are in, or as shown ("7" -> 07:00) when the entry closes half typed (Close, Back, tap on name or On/Off); nothing typed keeps the old time), day
+  tap), time (text; tap opens the dialog's own big keypad with a backspace key right of 0, entry rules in AlarmMath; starts with the alarm's current time (4 digits), the place the next digit goes in black on amber (`AlarmMath.nextPlace`), so typing a digit starts over left to right, backspace trims from the right, and closing without typing keeps the time; saved when all four are in, or as shown ("7" -> 07:00) when the entry closes half typed (Close, Back, tap on name or On/Off)), day
   checkboxes + All Days, a "Next alarm: h hrs and m mins" row ("1 hr", "1 min" in the singular) under the time, with "Skipping next." in red above it while skipping (kept at full strength although the rest is dimmed: `showEnabled` dims body's children one by one; the tick calls it again when the skip ends, so Off button, note and dimming clear by themselves) (redrawn every second by
   a Handler tick from `onStart` to `onStop`; minutes round up like subtracting clock faces; "none"
   when Off or no day ticked; gray dashes while a typed time is unfinished), then a button row: On/Off (its label is the alarm's state; while Off the
@@ -85,7 +85,7 @@ when it finds the keyguard locked with nothing ringing or snoozed. Don't add any
 over the lock screen when no alarm rings, with ONE exception the user asked for, **snooze mode**:
 SNOOZE does not finish (locked or unlocked), and `refresh()` keeps the snooze/stop screen up with
 `FLAG_KEEP_SCREEN_ON` (including after fingerprint/PIN unlock) until the alarm rings again, STOP ends
-the snooze and closes it, or Home / Recents / screen-off stops it (`onStop` finishes it, while the
+the snooze and closes it, or Back / Home / Recents / screen-off stops it (`onStop` finishes it, while the
 snooze keeps running: pressing power again shows the normal lock screen, and reopening the app returns
 to the snooze/stop screen).
 
