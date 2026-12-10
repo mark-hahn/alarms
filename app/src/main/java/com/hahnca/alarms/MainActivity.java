@@ -11,7 +11,6 @@ import android.os.Looper;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
 import android.text.TextUtils;
-import android.text.format.DateUtils;
 import android.text.style.ForegroundColorSpan;
 import android.view.Gravity;
 import android.view.View;
@@ -19,48 +18,48 @@ import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.window.OnBackInvokedCallback;
+import android.window.OnBackInvokedDispatcher;
 
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 
 /**
- * Two looks (layout main.xml). Over the lock screen, only while an alarm rings: the alarm's name,
- * the big clock and stacked SNOOZE / STOP, nothing else; tap anywhere stops. Unlocked: the alarm list (tap a line to
- * edit it), +, the SNOOZE / STOP row (live only while ringing) and the next alarm.
+ * Two screens (layout main.xml). While an alarm rings or is snoozed (locked or unlocked): the
+ * snooze/stop screen — four equal 25% rows (clock, alarm name, snooze countdown, SNOOZE / STOP).
+ * While ringing, tapping anywhere outside STOP snoozes; while snoozing, SNOOZE restarts the timer,
+ * STOP ends the snooze and closes the app, and Back does nothing. Otherwise (unlocked): the alarm
+ * list (tap a line to edit it), +, and the next alarm.
  *
  * The manifest lets it draw over the lock screen so a ringing alarm can take over the phone, but it
- * must never stay there otherwise: it closes once the alarm is dealt with, when it is stopped (the
- * screen turning off stops it) and when it finds itself over a locked phone with nothing ringing.
+ * must never stay there otherwise: it closes once stopped, when it is stopped (screen off or Home
+ * stops it), and when it finds itself over a locked phone with nothing ringing or snoozed.
  */
 public class MainActivity extends Activity {
-  private static final float DISABLED_ALPHA = 0.3f;
   private static final float OFF_ROW_ALPHA = 0.3f;
   private static final int SKIP_RED = 0xFFFF5252;
   private static final int DAY_ON = Color.WHITE;
   private static final int DAY_OFF = 0xFF616161;
-  private static final int RINGING_ROW_BG = 0xFF5D1010;
+
+  /** Resumed instance, main thread only (same process as AlarmService). */
+  static MainActivity current;
 
   private final Handler handler = new Handler(Looper.getMainLooper());
-  private final Runnable tick = new Runnable() {
-    @Override
-    public void run() {
-      refresh();
-      handler.postDelayed(this, 1000);
-    }
-  };
+  private final Runnable tick = this::onTick;
+  // Back does nothing on the snooze/stop screen (OnBackInvokedCallback is required on targetSdk 36).
+  private final OnBackInvokedCallback blockBack = () -> {};
   private KeyguardManager keyguard;
-  private boolean wasRinging;
-  private View lock;
+  private boolean backBlocked;
+  private boolean wasAlert;
+  private View alert;
   private View home;
-  private TextView lockName;
+  private TextView alertName;
+  private TextView countdown;
   private TextView next;
-  private View snooze;
-  private View stop;
-  private View lockSnooze;
-  private View lockStop;
   private LinearLayout list;
   private EditDialog dialog;
   private long nextSkipEnd;  // earliest end of a skip shown red in the list (0 = none); then rebuild it
@@ -70,23 +69,19 @@ public class MainActivity extends Activity {
     super.onCreate(state);
     setContentView(R.layout.main);
     keyguard = getSystemService(KeyguardManager.class);
-    lock = findViewById(R.id.lock);
+    alert = findViewById(R.id.alert);
     home = findViewById(R.id.home);
-    lockName = findViewById(R.id.lockName);
+    alertName = findViewById(R.id.alertName);
+    countdown = findViewById(R.id.countdown);
     next = findViewById(R.id.next);
-    snooze = findViewById(R.id.snooze);
-    stop = findViewById(R.id.stop);
     list = findViewById(R.id.list);
 
-    lock.setOnClickListener(v -> {
-      if (AlarmService.isRinging()) command(AlarmService.STOP);
+    // While ringing, tapping anywhere outside STOP snoozes; while snoozing, only SNOOZE restarts it.
+    alert.setOnClickListener(v -> {
+      if (AlarmService.isRinging()) snooze();
     });
-    lockSnooze = findViewById(R.id.lockSnooze);
-    lockStop = findViewById(R.id.lockStop);
-    lockSnooze.setOnClickListener(v -> command(AlarmService.SNOOZE));
-    lockStop.setOnClickListener(v -> command(AlarmService.STOP));
-    snooze.setOnClickListener(v -> command(AlarmService.SNOOZE));
-    stop.setOnClickListener(v -> command(AlarmService.STOP));
+    findViewById(R.id.snooze).setOnClickListener(v -> snooze());
+    findViewById(R.id.stop).setOnClickListener(v -> stop());
     findViewById(R.id.add).setOnClickListener(v -> {
       Alarm a = Alarm.add(this);
       fillList();
@@ -96,23 +91,35 @@ public class MainActivity extends Activity {
   }
 
   @Override
+  protected void onNewIntent(Intent intent) {
+    super.onNewIntent(intent);
+    if (Intent.ACTION_MAIN.equals(intent.getAction())) wasAlert = false;
+  }
+
+  @Override
   protected void onResume() {
     super.onResume();
+    current = this;
+    AlarmService.onActivityShown();
     fillList();
-    tick.run();
+    onTick();
   }
 
   @Override
   protected void onPause() {
+    if (current == this) current = null;
     handler.removeCallbacks(tick);
     super.onPause();
   }
 
+  void onAlarmChanged() {
+    onTick();
+  }
+
   /**
-   * Turning the screen off (or leaving the app) stops the activity; unless an alarm is ringing it
-   * must not survive that. Otherwise, being the top activity over the keyguard, it would be the
-   * first thing back on screen after a fingerprint unlock (the phone is already unlocked by the
-   * time it resumes, so no "is it locked?" check can catch that).
+   * Turning the screen off (or pressing Home / leaving the app) stops the activity; unless an alarm
+   * is ringing it must not survive that. During a snooze the snooze keeps running and reopening the
+   * app shows the snooze/stop screen again, while turning the screen back on shows the lock screen.
    */
   @Override
   protected void onStop() {
@@ -122,25 +129,51 @@ public class MainActivity extends Activity {
 
   @Override
   protected void onDestroy() {
+    setBackBlocked(false);
     if (dialog != null) dialog.dismiss();
     super.onDestroy();
   }
 
-  /**
-   * Stops or snoozes the alarm and gets out of the way: back to the lock screen or the app underneath.
-   * Except a snooze over the lock screen: that stays up (snooze mode, see refresh), and there STOP
-   * (not ringing) ends the snooze and closes the screen.
-   */
-  private void command(String action) {
-    if (!AlarmService.isRinging()) {
-      if (AlarmService.STOP.equals(action) && keyguard.isKeyguardLocked() && Alarm.anySnoozed(this)) {
-        Alarm.unsnooze(this);
-        finish();
-      }
+  /** Snoozes the ringing alarm, or restarts the snooze timer when already snoozing. */
+  private void snooze() {
+    long until = System.currentTimeMillis() + AlarmService.SNOOZE_MIN * 60_000L;
+    if (AlarmService.isRinging()) {
+      Alarm.snooze(this, AlarmService.sounding, until);
+      AlarmService.sounding.clear();
+      startService(new Intent(this, AlarmService.class).setAction(AlarmService.STOP));
+      onTick();
       return;
     }
-    startService(new Intent(this, AlarmService.class).setAction(action));
-    if (!(AlarmService.SNOOZE.equals(action) && keyguard.isKeyguardLocked())) finish();
+    Alarm s = Alarm.snoozed(this);
+    if (s != null) {
+      Alarm.snooze(this, Collections.singleton(s.id), until);
+      onTick();
+    }
+  }
+
+  /** Stops the ringing alarm or ends the current snooze, and closes the app. */
+  private void stop() {
+    if (AlarmService.isRinging()) {
+      AlarmService.sounding.clear();
+      startService(new Intent(this, AlarmService.class).setAction(AlarmService.STOP));
+      finish();
+      return;
+    }
+    if (Alarm.snoozed(this) != null) {
+      Alarm.unsnooze(this);
+      finish();
+    }
+  }
+
+  private void setBackBlocked(boolean block) {
+    if (block == backBlocked) return;
+    if (block) {
+      getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+          OnBackInvokedDispatcher.PRIORITY_DEFAULT, blockBack);
+    } else {
+      getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(blockBack);
+    }
+    backBlocked = block;
   }
 
   private void edit(Alarm a) {
@@ -152,8 +185,8 @@ public class MainActivity extends Activity {
   /**
    * Two lines per alarm. First: name, then time (grey when no day is ticked, i.e. it never rings).
    * Second: the seven weekdays, the alarm's days bright and the others dim. A whole row is greyed
-   * out when the alarm is Off; while it skips its next ring (long-press On) all its text is red.
-   * Third line, only for a skipping alarm ("Skipping next.") or the snoozed one ("Snoozed"): red.
+   * out when the alarm is Off; while it skips its next ring (long-press On) all its text is red,
+   * with a third line "Skipping next.".
    */
   private void fillList() {
     list.removeAllViews();
@@ -169,7 +202,6 @@ public class MainActivity extends Activity {
       LinearLayout row = new LinearLayout(this);
       row.setOrientation(LinearLayout.VERTICAL);
       row.setPadding(dp(12), dp(12), dp(12), dp(12));
-      if (AlarmService.sounding.contains(a.id)) row.setBackgroundColor(RINGING_ROW_BG);
       if (!a.enabled) row.setAlpha(OFF_ROW_ALPHA);
       boolean skipping = a.isSkipping();
       if (skipping && (nextSkipEnd == 0 || a.skipUntil < nextSkipEnd)) nextSkipEnd = a.skipUntil;
@@ -186,7 +218,6 @@ public class MainActivity extends Activity {
       row.addView(top);
       row.addView(daysLine(a.days, skipping ? SKIP_RED : DAY_ON));
       if (skipping) row.addView(text("Skipping next.", 26, SKIP_RED));
-      if (a.snoozed) row.addView(text("Snoozed", 26, SKIP_RED));
       row.setOnClickListener(v -> edit(a));
       list.addView(row);
       View rule = new View(this);
@@ -210,43 +241,57 @@ public class MainActivity extends Activity {
     return t;
   }
 
-  private void refresh() {
-    boolean ringing = AlarmService.isRinging();
-    boolean locked = keyguard.isKeyguardLocked();
-    // Snooze mode: over the lock screen it stays up, screen on, until the alarm rings again.
-    boolean snoozing = locked && Alarm.anySnoozed(this);
-    // Stopped some other way (the notification's Stop), or over a locked phone with no alarm: leave.
-    if (!ringing && !snoozing && (wasRinging || locked)) {
-      finish();
-      return;
-    }
-    // The ringing alarm's line is highlighted; a skipped ring's time passing ends the red.
-    if (ringing != wasRinging || (nextSkipEnd > 0 && System.currentTimeMillis() >= nextSkipEnd)) fillList();
-    wasRinging = ringing;
+  private void onTick() {
+    handler.removeCallbacks(tick);
+    long delay = refresh();
+    if (delay > 0) handler.postDelayed(tick, delay);
+  }
 
-    lock.setVisibility(locked ? View.VISIBLE : View.GONE);
-    home.setVisibility(locked ? View.GONE : View.VISIBLE);
-    if (locked) {
-      String names = ringingNames();
-      lockName.setText(names);
-      lockName.setVisibility(names.isEmpty() ? View.GONE : View.VISIBLE);
+  private long refresh() {
+    long now = System.currentTimeMillis();
+    boolean ringing = AlarmService.isRinging();
+    Alarm snoozed = ringing ? null : Alarm.snoozed(this);
+    boolean snoozing = snoozed != null;
+    boolean alertNow = ringing || snoozing;
+    boolean locked = keyguard.isKeyguardLocked();
+
+    // Stopped some other way (the notification's Stop), or over a locked phone with no alarm: leave.
+    if (!alertNow && (wasAlert || locked)) {
+      finish();
+      return 0;
     }
-    live(snooze, ringing);  // dead unless ringing, except the lock look's STOP also ends a snooze
-    live(stop, ringing);
-    live(lockSnooze, ringing);
-    live(lockStop, ringing || snoozing);
-    if (ringing || snoozing) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-    else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    wasAlert = alertNow;
+    setBackBlocked(alertNow);
+
+    if (alertNow) {
+      if (dialog != null && dialog.isShowing()) dialog.dismiss();
+      dialog = null;
+      alert.setVisibility(View.VISIBLE);
+      home.setVisibility(View.GONE);
+      alertName.setText(ringing ? ringingNames() : snoozed.name);
+      countdown.setText(snoozing ? AlarmMath.countdownText(snoozed.at, now) : "");
+      getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+      if (!snoozing) return 1000;
+      long rem = snoozed.at - now;
+      return rem > 0 ? (rem - 1) % 1000 + 15 : 250;
+    }
+
+    alert.setVisibility(View.GONE);
+    home.setVisibility(View.VISIBLE);
+    getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    // A skipped ring's time passing ends the red in the list.
+    if (nextSkipEnd > 0 && now >= nextSkipEnd) fillList();
 
     // The system-wide next alarm, so alarms set in the Clock app show here too.
     AlarmManager.AlarmClockInfo a = getSystemService(AlarmManager.class).getNextAlarmClock();
-    String when = null;
-    if (a != null) {
+    if (a == null) {
+      next.setText("None");
+    } else {
       long t = a.getTriggerTime();
-      String pattern = DateUtils.isToday(t) ? "HH:mm" : "EEE HH:mm";
-      when = new SimpleDateFormat(pattern, Locale.getDefault()).format(new Date(t));
+      String when = new SimpleDateFormat("EEE HH:mm", Locale.getDefault()).format(new Date(t));
+      next.setText(when + " in " + AlarmMath.durationText(t, now));
     }
-    next.setText(when == null ? "No alarm set" : "Next alarm  " + when);
+    return 1000;
   }
 
   /** Names of the alarms sounding now (several can be due at once); unnamed ones add nothing. */
@@ -256,11 +301,6 @@ public class MainActivity extends Activity {
       if (AlarmService.sounding.contains(a.id) && !a.name.isEmpty()) names.add(a.name);
     }
     return TextUtils.join(", ", names);
-  }
-
-  private static void live(View b, boolean on) {
-    b.setEnabled(on);
-    b.setAlpha(on ? 1 : DISABLED_ALPHA);
   }
 
   private TextView text(String s, int sp, int color) {

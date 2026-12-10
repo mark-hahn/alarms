@@ -63,14 +63,18 @@ final class AlarmMath {
   }
 
   /**
-   * "Next alarm: 3 hrs and 25 mins" ("1 hr", "1 min" when it is one) for a ring at {@code at} (epoch ms; 0 = never). Minutes round up,
-   * so it matches subtracting the two clock faces (16:44:51 to 17:00 reads 16 mins).
+   * "3 hrs and 25 mins" ("1 hr", "1 min" when it is one) until {@code at} (epoch ms). Minutes round
+   * up, so it matches subtracting the two clock faces (16:44:51 to 17:00 reads 16 mins).
    */
-  static String untilText(long at, long now) {
-    if (at <= 0) return "Next alarm: none";
+  static String durationText(long at, long now) {
     long mins = Math.max(0, (at - now + 59_999) / 60_000);
     long h = mins / 60, m = mins % 60;
-    return "Next alarm: " + h + (h == 1 ? " hr" : " hrs") + " and " + m + (m == 1 ? " min" : " mins");
+    return h + (h == 1 ? " hr" : " hrs") + " and " + m + (m == 1 ? " min" : " mins");
+  }
+
+  /** "Next alarm: 3 hrs and 25 mins" (or "Next alarm: none" when {@code at <= 0}). */
+  static String untilText(long at, long now) {
+    return at <= 0 ? "Next alarm: none" : "Next alarm: " + durationText(at, now);
   }
 
   /** Drops the last digit typed; nothing to drop leaves it empty. */
@@ -98,6 +102,12 @@ final class AlarmMath {
 
   static String hhmm(int h, int m) {
     return String.format(Locale.US, "%02d:%02d", h, m);
+  }
+
+  /** "M:SS" countdown to {@code at} (epoch ms), rounded up to whole seconds ("10:00" .. "0:00"). */
+  static String countdownText(long at, long now) {
+    long secs = Math.max(0, (at - now + 999) / 1000);
+    return String.format(Locale.US, "%d:%02d", secs / 60, secs % 60);
   }
 
   public static void main(String[] args) {
@@ -147,6 +157,11 @@ final class AlarmMath {
     check(untilText(now + 3_600_000L, now).equals("Next alarm: 1 hr and 0 mins"), "1 hr and 0 mins");
     check(untilText(now + 2 * 3_600_000L + 60_000L, now).equals("Next alarm: 2 hrs and 1 min"), "2 hrs and 1 min");
     check(untilText(now + 60 * 60_000L + 59 * 60_000L, now).equals("Next alarm: 1 hr and 59 mins"), "1 hr and 59 mins");
+    check(countdownText(now + 600_000L, now).equals("10:00"), "10:00 exact");
+    check(countdownText(now + 599_001L, now).equals("10:00"), "10:00 rounds up");
+    check(countdownText(now + 599_000L, now).equals("9:59"), "9:59");
+    check(countdownText(now + 1L, now).equals("0:01"), "0:01");
+    check(countdownText(now, now).equals("0:00") && countdownText(now - 5_000L, now).equals("0:00"), "0:00 floor");
     int seen = 0;
     for (int dow : dayOrder()) seen |= dayBit(dow);
     check(seen == ALL_DAYS, "dayOrder covers all seven days once");

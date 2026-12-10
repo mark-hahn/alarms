@@ -10,7 +10,7 @@ installs over usbipd.
 ## Files
 
 - **AlarmMath** — pure Java, no Android: `nextOccurrence(h, m, days, after)`, the keypad time entry
-  (`typeDigit`, `backspace`, `show`), `hhmm`, `untilText` (the dialog's countdown), and the weekday labels shared by the list and the dialog
+  (`typeDigit`, `backspace`, `show`), `hhmm`, `untilText` (the dialog's countdown), `countdownText` (`M:SS` snooze countdown), and the weekday labels shared by the list and the dialog
   (`dayOrder`, `dayLabel`). Self-check: `java -ea app/src/main/java/com/hahnca/alarms/AlarmMath.java`.
 - **Alarm** — one alarm (`id, name, h, m, days, enabled, at`) and the list, kept as JSON in
   SharedPreferences `alarms` / `list`; `load()` returns it sorted by time of day, equal times by id. `days` = bits `1 << (Calendar.DAY_OF_WEEK - 1)` (no day ticked =
@@ -27,23 +27,30 @@ installs over usbipd.
   goes back to its schedule; SNOOZE on the ringing alarm restarts it) and by `restore` (its time passed
   while the phone was off). Every change
   goes through `store()`, which also arms ONE system alarm (`setAlarmClock`) for the soonest `at`.
-  `add / update / delete / takeDue / snooze / anySnoozed / restore`.
+  `add / update / delete / takeDue / snooze / snoozed / unsnooze / restore`.
 - **AlarmService** — started by that system alarm (`getForegroundService` PendingIntent).
   `takeDue` returns the due alarms and moves each on to its next day; their ids go into the static
-  `sounding` set (`isRinging()`), a mediaPlayback foreground service plays a looping `USAGE_ALARM`
-  ringtone and posts a full-screen-intent notification (Snooze / Stop actions). `snooze` re-arms the
-  sounding alarms +10 min; `stop` just silences (they already moved on).
-- **MainActivity** — two looks in `main.xml`, picked each 1 s tick by `KeyguardManager.isKeyguardLocked()`:
-  - `lock` (over the lock screen, only while ringing or snoozed): the ringing alarm's name (several due at once
-    are joined with ", "; hidden if unnamed), the big `TextClock`, stacked SNOOZE / STOP, and
-    nothing else (the user asked for exactly that); tap anywhere stops. While only snoozed there is no name,
-    SNOOZE is dimmed and dead, and STOP is live: it ends the snooze (`Alarm.unsnooze`: the alarm goes back to
-    its schedule) and finishes the activity. Tap-anywhere still only stops a ringing alarm.
-  - `home` (unlocked): scrolling alarm list, two lines per alarm (name + time; then Su..Sa with the
-    alarm's days bright and the others dim; a skipping alarm gets a third line, "Skipping next.", and the snoozed alarm one, "Snoozed", both red; an Off alarm's whole row is greyed out; a skipping alarm's text is all red (not greyed), and
-    `nextSkipEnd` makes the tick rebuild the list when the skipped time passes; tap a row: EditDialog), `+` (adds "New Alarm" at
-    the next full hour, every day, and opens it), SNOOZE / STOP row (dimmed unless ringing), and the
-    system-wide next alarm (`getNextAlarmClock`, so Clock-app alarms count; weekday when not today).
+  `sounding` set (`isRinging()`), and a `mediaPlayback` foreground service plays a looping `USAGE_ALARM`
+  ringtone. No notification action buttons: uses a silent deferred channel (`alarm_quiet`, `IMPORTANCE_LOW`)
+  whenever `MainActivity` is already open (`MainActivity.current`) or the phone is unlocked (never drops
+  down a heads-up banner); uses `alarm` (`IMPORTANCE_HIGH` + `fullScreenIntent`) only when locked/asleep
+  so Android wakes the screen, then downgrades it to `alarm_quiet` as soon as `MainActivity` resumes
+  (`onActivityShown()`). `STOP` silences and stops the service (snooze re-arming is done in `MainActivity`).
+- **MainActivity** — two screens in `main.xml`, picked by `refresh()` (1 s tick, aligned to whole seconds while snoozing):
+  - `alert` (snooze/stop screen, shown while an alarm rings or is snoozed — whether locked or unlocked):
+    four equal 25% rows — current `TextClock`, alarm name (ringing alarms joined with `", "`, or the snoozed
+    alarm's name; blank if unnamed), snooze countdown (`M:SS`, blank while ringing), and side-by-side
+    SNOOZE / STOP buttons. While ringing, tapping anywhere outside STOP snoozes; while snoozing, only
+    SNOOZE restarts the timer (+10 min). STOP stops the ring or ends the snooze (`Alarm.unsnooze`) and
+    finishes the activity (never returns to the list). Back does nothing (blocked via `OnBackInvokedCallback`,
+    since `targetSdk 36` ignores `onBackPressed()`). If `EditDialog` is open when an alarm rings, it is
+    dismissed (saving edits via its dismiss listener).
+  - `home` (unlocked, neither ringing nor snoozed): scrolling alarm list, two lines per alarm (name + time;
+    then Su..Sa with the alarm's days bright and the others dim; a skipping alarm gets a third line,
+    "Skipping next.", and all its text red; an Off alarm's whole row is greyed out; `nextSkipEnd` makes
+    the tick rebuild the list when the skipped time passes; tap a row: EditDialog), `+` (adds "New Alarm"
+    at the next full hour, every day, and opens it), and the system-wide next alarm (`getNextAlarmClock`,
+    so Clock-app alarms count; two lines: `"Next Alarm:"` and `"EEE HH:mm in h hrs and m mins"`).
 - **EditDialog** — live edits, no save button: name (EditText that is only focusable after a
   tap), time (text; tap opens the dialog's own big keypad with a backspace key right of 0, entry rules in AlarmMath; the time then reads 00:00 and fills left to right, the place the next digit goes in black on amber (`AlarmMath.nextPlace`); saved when all four are in, or as shown ("7" -> 07:00) when the entry closes half typed (Close, Back, tap on name or On/Off); nothing typed keeps the old time), day
   checkboxes + All Days, a "Next alarm: h hrs and m mins" row ("1 hr", "1 min" in the singular) under the time, with "Skipping next." in red above it while skipping (kept at full strength although the rest is dimmed: `showEnabled` dims body's children one by one; the tick calls it again when the skip ends, so Off button, note and dimming clear by themselves) (redrawn every second by
@@ -58,25 +65,29 @@ installs over usbipd.
 
 ## How a ring reaches the screen
 
-- Phone locked or asleep: the notification's full-screen intent opens MainActivity; the manifest's
-  `showWhenLocked` + `turnScreenOn` put it over the keyguard.
-- Phone unlocked and in use: Android would only show a heads-up banner. `openOverOtherApps()` adds a
-  1-px `TYPE_APPLICATION_OVERLAY` window, then `startActivity` 300 ms later; allowed as
-  `BAL_ALLOW_SAW_PERMISSION` (seen in logcat on the Pixel 9a, Android 17). Needs "Display over other
-  apps" (`SYSTEM_ALERT_WINDOW` appop), granted by `./deploy`.
+- `MainActivity` already open: `AlarmService` uses the quiet deferred notification and calls
+  `MainActivity.current.onAlarmChanged()` immediately (no overlay, no banner).
+- Phone unlocked and in use (another app showing): `AlarmService` uses the quiet deferred notification
+  (no heads-up banner) and `openOverOtherApps()` adds a 1-px `TYPE_APPLICATION_OVERLAY` window, then
+  `startActivity` 300 ms later; allowed as `BAL_ALLOW_SAW_PERMISSION` (seen in logcat on the Pixel 9a,
+  Android 17). Needs "Display over other apps" (`SYSTEM_ALERT_WINDOW` appop), granted by `./deploy`.
+- Phone locked or asleep: `AlarmService` posts the `alarm` channel full-screen-intent notification to
+  wake the screen and open `MainActivity` (`showWhenLocked` + `turnScreenOn`), then downgrades it to the
+  quiet channel in `onActivityShown()` as soon as `MainActivity` resumes.
 
 ## It must never trap the user
 
 An activity that occludes the keyguard blocks the normal lock screen: after a fingerprint unlock
 you land back on it, and touch-to-unlock clears the keyguard before the activity even resumes, so
 no "is it locked?" check catches that. So MainActivity finishes in `onStop()` unless ringing (the
-screen going off always stops it), after SNOOZE / STOP, when the alarm stops another way, and when it
-finds the keyguard locked with nothing ringing. Don't add anything that keeps it over the lock screen
-when no alarm rings, with ONE exception the user asked for, **snooze mode**: SNOOZE pressed while the
-keyguard is locked does not finish, and `refresh()` (`snoozing = locked && Alarm.anySnoozed`) keeps it up
-with FLAG_KEEP_SCREEN_ON until the alarm rings again, STOP (ends the snooze), or the screen is turned off (`onStop`
-finishes it, as always). Unlocking during a snooze just shows the `home` look (list with "Snoozed");
-Home / screen off then end it. SNOOZE pressed while unlocked still finishes (back to the app underneath).
+screen going off or Home/Recents always stops it), after STOP, when the alarm stops another way, and
+when it finds the keyguard locked with nothing ringing or snoozed. Don't add anything that keeps it
+over the lock screen when no alarm rings, with ONE exception the user asked for, **snooze mode**:
+SNOOZE does not finish (locked or unlocked), and `refresh()` keeps the snooze/stop screen up with
+`FLAG_KEEP_SCREEN_ON` (including after fingerprint/PIN unlock) until the alarm rings again, STOP ends
+the snooze and closes it, or Home / Recents / screen-off stops it (`onStop` finishes it, while the
+snooze keeps running: pressing power again shows the normal lock screen, and reopening the app returns
+to the snooze/stop screen).
 
 ## Gotchas
 

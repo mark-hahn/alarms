@@ -167,10 +167,10 @@ final class Alarm {
     return due;
   }
 
-  /** True while an alarm is snoozed: the app's snooze mode. */
-  static boolean anySnoozed(Context c) {
-    for (Alarm a : load(c)) if (a.snoozed) return true;
-    return false;
+  /** The snoozed alarm, or null if none (at most one alarm is snoozed at a time). */
+  static Alarm snoozed(Context c) {
+    for (Alarm a : load(c)) if (a.snoozed) return a;
+    return null;
   }
 
   /** Ends the snooze: the snoozed alarm goes back to its normal schedule. */

@@ -1,12 +1,13 @@
 # alarms
 
 Android alarm app: a list of alarms (name, 24-hour time, weekdays), each edited live in a pop-up.
-A ringing alarm takes over the lock screen (huge clock, big SNOOZE / STOP) or opens over whatever
-app is showing; after a SNOOZE on the lock screen it stays up, screen on, until an alarm rings
-(which ends the snooze; SNOOZE restarts it) or STOP (live there) ends the snooze and closes it (the list
-shows "Snoozed" in red; only one alarm can be snoozed); otherwise it is a normal app and never
-sits over the lock screen. Plain Java, no
-AndroidX. Architecture note: `.claude/architecture.md`.
+A ringing or snoozed alarm shows the snooze/stop screen (4 equal 25% rows: clock, alarm name,
+snooze countdown, side-by-side SNOOZE / STOP) on top whether locked or unlocked, screen on; while
+ringing, tapping anywhere outside STOP snoozes; while snoozing, SNOOZE restarts the timer, STOP ends
+the snooze and closes the app, Home / screen-off closes the screen while keeping the snooze running
+(reopening the app returns to the snooze/stop screen; only one alarm can be snoozed), and Back does
+nothing. Otherwise it is a normal app and never sits over the lock screen. Plain Java, no AndroidX.
+Architecture note: `.claude/architecture.md`.
 
 ## Rules
 

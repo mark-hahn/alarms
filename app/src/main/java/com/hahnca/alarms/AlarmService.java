@@ -26,36 +26,51 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * Started by the system alarm (see {@link Alarm#store}): rings the due alarms and posts a
- * full-screen notification that opens MainActivity over the lock screen. Also takes the
- * {@code snooze} / {@code stop} commands from MainActivity and the notification.
+ * Started by the system alarm (see {@link Alarm#store}): rings the due alarms and brings up
+ * MainActivity. Uses a quiet deferred foreground notification (no heads-up banner, no Snooze/Stop
+ * actions) whenever MainActivity is already open or can be launched directly over other apps; only
+ * uses a full-screen intent notification when locked or asleep so Android wakes the screen.
  */
 public class AlarmService extends Service {
   static final String STOP = "stop";
-  static final String SNOOZE = "snooze";
   static final int SNOOZE_MIN = 10;
-  private static final String CHANNEL = "alarm";
+  private static final String CHANNEL_LOCK = "alarm";
+  private static final String CHANNEL_QUIET = "alarm_quiet";
   private static final long OVERLAY_SETTLE_MS = 300;
   private static final long OVERLAY_KEEP_MS = 3000;
 
   /** Ids of the alarms sounding now. Main thread only; MainActivity reads it (same process). */
   static final Set<Integer> sounding = new HashSet<>();
+  private static AlarmService running;
 
   static boolean isRinging() {
     return !sounding.isEmpty();
   }
 
+  /** Once MainActivity is visible, drop any full-screen notification down to the silent channel. */
+  static void onActivityShown() {
+    if (running == null) return;
+    running.removeOverlay();
+    if (running.usedFullScreen) {
+      running.usedFullScreen = false;
+      running.startForeground(1, running.notification(running.lastTitle, false),
+          ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+    }
+  }
+
   private final Handler handler = new Handler(Looper.getMainLooper());
   private Ringtone ringtone;
   private View overlay;
+  private String lastTitle = "Alarm";
+  private boolean usedFullScreen;
 
   @Override
   public int onStartCommand(Intent intent, int flags, int startId) {
     String action = intent == null ? null : intent.getAction();
-    if (STOP.equals(action) || SNOOZE.equals(action)) {
-      if (SNOOZE.equals(action) && isRinging()) {
-        Alarm.snooze(this, sounding, System.currentTimeMillis() + SNOOZE_MIN * 60_000L);
-      }
+    if (STOP.equals(action)) {
+      if (running == this) running = null;
+      handler.removeCallbacksAndMessages(null);
+      removeOverlay();
       silence();
       stopForeground(STOP_FOREGROUND_REMOVE);
       stopSelf();
@@ -63,41 +78,56 @@ public class AlarmService extends Service {
     }
 
     List<Alarm> due = Alarm.takeDue(this);
+    boolean stale = due.isEmpty() && !isRinging();
     List<String> names = new ArrayList<>();
-    for (Alarm a : due) names.add(a.name);
+    for (Alarm a : due) if (!a.name.isEmpty()) names.add(a.name);
+    String title = names.isEmpty() ? "Alarm" : String.join(", ", names);
+    boolean unlocked = getSystemService(PowerManager.class).isInteractive()
+        && !getSystemService(KeyguardManager.class).isKeyguardLocked();
+    boolean needFullScreen = !stale && MainActivity.current == null
+        && !(unlocked && Settings.canDrawOverlays(this));
     // startForeground first, whatever happens: a service started by startForegroundService must call it.
-    startForeground(1, notification(names.isEmpty() ? "Alarm" : String.join(", ", names)),
+    startForeground(1, notification(title, needFullScreen),
         ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
-    if (due.isEmpty() && !isRinging()) {  // stale: the alarm was deleted or moved after being armed
+    if (stale) {  // stale: the alarm was deleted or moved after being armed
       stopForeground(STOP_FOREGROUND_REMOVE);
       stopSelf();
       return START_NOT_STICKY;
     }
+    running = this;
+    lastTitle = title;
+    usedFullScreen = needFullScreen;
     for (Alarm a : due) sounding.add(a.id);
-    openOverOtherApps();
+    if (MainActivity.current != null) MainActivity.current.onAlarmChanged();
+    else if (!needFullScreen) openOverOtherApps();
     play();
     return START_NOT_STICKY;
   }
 
-  private Notification notification(String title) {
+  private Notification notification(String title, boolean fullScreen) {
     NotificationManager nm = getSystemService(NotificationManager.class);
-    NotificationChannel ch = new NotificationChannel(CHANNEL, "Alarm", NotificationManager.IMPORTANCE_HIGH);
+    String id = fullScreen ? CHANNEL_LOCK : CHANNEL_QUIET;
+    NotificationChannel ch = new NotificationChannel(id, fullScreen ? "Alarm (lock screen)" : "Alarm",
+        fullScreen ? NotificationManager.IMPORTANCE_HIGH : NotificationManager.IMPORTANCE_LOW);
     ch.setSound(null, null);  // the ringtone is the sound
+    ch.enableVibration(false);
     nm.createNotificationChannel(ch);
     PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class),
         PendingIntent.FLAG_IMMUTABLE);
-    return new Notification.Builder(this, CHANNEL)
+    Notification.Builder b = new Notification.Builder(this, id)
         .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
         .setContentTitle(title)
-        .setCategory(Notification.CATEGORY_ALARM)
         .setOngoing(true)
-        .setContentIntent(open)
-        // Opens MainActivity when the phone is locked or asleep; when it's in use Android shows
-        // only a heads-up banner, hence openOverOtherApps().
-        .setFullScreenIntent(open, true)
-        .addAction(0, "Snooze", command(SNOOZE))
-        .addAction(0, "Stop", command(STOP))
-        .build();
+        .setContentIntent(open);
+    if (fullScreen) {
+      // Wakes the screen and opens MainActivity over the lock screen; never used while unlocked
+      // (where Android would drop down a heads-up banner instead).
+      b.setCategory(Notification.CATEGORY_ALARM).setFullScreenIntent(open, true);
+    } else {
+      // Silent foreground-service notification: never drops down a banner, deferred ~10 s.
+      b.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_DEFERRED);
+    }
+    return b.build();
   }
 
   /**
@@ -106,9 +136,7 @@ public class AlarmService extends Service {
    * Android 15, a visible overlay window, so a 1-pixel one is shown around the launch.
    */
   private void openOverOtherApps() {
-    if (!getSystemService(PowerManager.class).isInteractive()
-        || getSystemService(KeyguardManager.class).isKeyguardLocked()
-        || !Settings.canDrawOverlays(this)) return;
+    if (!Settings.canDrawOverlays(this)) return;
     removeOverlay();
     overlay = new View(this);
     getSystemService(WindowManager.class).addView(overlay, new WindowManager.LayoutParams(1, 1, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
@@ -138,11 +166,6 @@ public class AlarmService extends Service {
     ringtone.play();
   }
 
-  private PendingIntent command(String action) {
-    return PendingIntent.getService(this, 0, new Intent(this, AlarmService.class).setAction(action),
-        PendingIntent.FLAG_IMMUTABLE);
-  }
-
   private void silence() {
     if (ringtone != null) ringtone.stop();
     ringtone = null;
@@ -151,6 +174,7 @@ public class AlarmService extends Service {
 
   @Override
   public void onDestroy() {
+    if (running == this) running = null;
     handler.removeCallbacksAndMessages(null);
     removeOverlay();
     silence();
