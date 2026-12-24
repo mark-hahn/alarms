@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- EditDialog. "body" (name, time, keypad, days, All Days) is greyed out and inert while the alarm
-     is off; the bottom row (On/Off, Del, Close) always works. -->
+<!-- EditDialog. "body" (name, time, keypad, days, All Days / Skip Next) is greyed out and inert while
+     the alarm is off; the bottom row (On/Off, Del, Close) always works. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent" android:layout_height="wrap_content"
     android:orientation="vertical" android:padding="16dp" android:background="#1E1E1E">
@@ -21,7 +21,7 @@
       android:layout_marginTop="8dp" android:gravity="center" android:padding="4dp"
       android:textSize="72sp" android:textStyle="bold" android:textColor="#FFD54F" />
 
-  <!-- Only while the alarm skips its next ring; kept at full strength when the body is greyed out. -->
+  <!-- Only while the alarm skips its next ring. -->
   <TextView android:id="@+id/skipping"
       android:layout_width="match_parent" android:layout_height="wrap_content"
       android:gravity="center" android:visibility="gone" android:text="Skipping next."
@@ -42,10 +42,20 @@
       android:layout_width="match_parent" android:layout_height="wrap_content"
       android:layout_marginTop="16dp" android:orientation="horizontal" />
 
-  <Button android:id="@+id/all"
+  <!-- Half the width each. Skip Next toggles; EditDialog colours it. Its text shrinks rather than wraps. -->
+  <LinearLayout
       android:layout_width="match_parent" android:layout_height="72dp"
-      android:layout_marginTop="8dp" android:text="All Days" android:textAllCaps="false" android:textSize="28sp"
-      android:background="#455A64" android:textColor="#FFFFFF" />
+      android:layout_marginTop="8dp" android:orientation="horizontal">
+    <Button android:id="@+id/all"
+        android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+        android:layout_marginEnd="12dp" android:text="All Days" android:textAllCaps="false" android:textSize="28sp"
+        android:background="#455A64" android:textColor="#FFFFFF" />
+    <Button android:id="@+id/skip"
+        android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+        android:text="Skip Next" android:textAllCaps="false" android:maxLines="1"
+        android:autoSizeTextType="uniform" android:autoSizeMaxTextSize="28sp"
+        android:background="#455A64" android:textColor="#FFFFFF" />
+  </LinearLayout>
   </LinearLayout>
 
   <LinearLayout

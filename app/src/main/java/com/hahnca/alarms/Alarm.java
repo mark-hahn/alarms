@@ -27,11 +27,11 @@ final class Alarm {
   int m;
   int days;  // AlarmMath day bits
   boolean enabled = true;  // Off: kept in the list but never rings
-  long skipUntil;  // long-press On: the ring due at this time is skipped; On again once it has passed
+  long skipUntil;  // Skip Next: the ring due at this time is skipped; plain On again once it has passed
   long at;   // next ring, epoch ms (a snooze moves it); 0 = never (off, or no days ticked)
   boolean snoozed;  // `at` is a snooze; at most one alarm at a time (see snooze); ends when it rings or is rescheduled
 
-  /** True from the long-press until the skipped ring's time has passed; then it is simply On again. */
+  /** True from Skip Next until the skipped ring's time has passed; then it is simply On again. */
   boolean isSkipping() {
     return enabled && skipUntil > System.currentTimeMillis();
   }

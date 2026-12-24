@@ -32,7 +32,8 @@ final class EditDialog extends Dialog {
   private static final int NEXT_DIGIT_BG = 0xFFFFD54F;  // the time's own amber, so the digit reads as inverted
   private static final int ON_BG = 0xFF1565C0;
   private static final int OFF_BG = 0xFF616161;
-  private static final int SKIP_BG = 0xFFE0E0E0;    // light grey + dark red: legible, and unlike Off
+  private static final int SKIP_BG = 0xFFE0E0E0;    // Skip Next while skipping: light grey + dark red
+  private static final int SKIP_IDLE_BG = 0xFF455A64;  // All Days' colour
   private static final int SKIP_TEXT = 0xFFC62828;
   private static final float OFF_ALPHA = 0.3f;
   private static final int UNFINISHED_GRAY = 0xFF9E9E9E;
@@ -45,8 +46,9 @@ final class EditDialog extends Dialog {
   private final Alarm alarm;      // the dialog's copy; Alarm.update copies the edited fields back
   private final Runnable changed;  // refreshes the list behind
   private final ViewGroup body;   // everything above the button row
-  private final View skipNote;    // "Skipping next." above the countdown
+  private final View skipNote;    // "Skipping next." above the countdown, while skipping
   private final Button power;
+  private final Button skip;      // Skip Next, right of All Days
   private final EditText name;
   private final TextView time;
   private final TextView until;    // "Next alarm: 3 hrs and 25 mins"
@@ -64,6 +66,7 @@ final class EditDialog extends Dialog {
   };
   private boolean settingDays;     // mutes the checkbox listeners while All ticks them
   private boolean skipShown;       // what showEnabled last drew; the tick redraws when the skip ends
+  private Dialog confirm;          // Del's "Delete ...?" pop-up, while it is up
 
   EditDialog(Activity activity, Alarm alarm, Runnable changed) {
     super(activity, android.R.style.Theme_Material_Dialog_NoActionBar);
@@ -77,6 +80,7 @@ final class EditDialog extends Dialog {
     body = findViewById(R.id.body);
     skipNote = findViewById(R.id.skipping);
     power = findViewById(R.id.power);
+    skip = findViewById(R.id.skip);
     name = findViewById(R.id.name);
     time = findViewById(R.id.time);
     until = findViewById(R.id.until);
@@ -111,35 +115,25 @@ final class EditDialog extends Dialog {
       save(true);
     });
 
-    // Tap: On <-> Off; from the special skip mode it goes back to On.
+    // Skip Next toggles: the ring due next is skipped, then the alarm is plain On again by itself.
+    skip.setOnClickListener(v -> {
+      closeName();
+      closeTime();
+      alarm.skipUntil = alarm.isSkipping() ? 0
+          : AlarmMath.nextOccurrence(alarm.h, alarm.m, alarm.days, System.currentTimeMillis());
+      save(true);
+    });
+
     power.setOnClickListener(v -> {
-      boolean on = alarm.enabled && !alarm.isSkipping();
-      alarm.enabled = !on;
+      alarm.enabled = !alarm.enabled;
       alarm.skipUntil = 0;
       closeName();
       closeTime();
-      showEnabled();
       save(true);
-    });
-    // Long-press, only from plain On: skip the next ring, then be On again by itself.
-    power.setOnLongClickListener(v -> {
-      if (!alarm.enabled || alarm.isSkipping()) return false;  // not On: acts as the tap above
-      if (alarm.at > 0) {
-        alarm.skipUntil = alarm.at;
-        closeName();
-        closeTime();
-        showEnabled();
-        save(true);
-      }
-      return true;
     });
     showEnabled();
 
-    findViewById(R.id.delete).setOnClickListener(v -> {
-      Alarm.delete(activity, alarm.id);
-      changed.run();
-      dismiss();
-    });
+    findViewById(R.id.delete).setOnClickListener(v -> confirmDelete());
     findViewById(R.id.close).setOnClickListener(v -> dismiss());
     setOnDismissListener(d -> {
       closeName();
@@ -156,6 +150,7 @@ final class EditDialog extends Dialog {
   @Override
   protected void onStop() {
     handler.removeCallbacks(tick);
+    if (confirm != null) confirm.dismiss();  // an alarm ringing closes this dialog: take the pop-up along
     super.onStop();
   }
 
@@ -175,30 +170,51 @@ final class EditDialog extends Dialog {
   }
 
   private void save(boolean scheduleChanged) {
-    if (scheduleChanged) alarm.reschedule();  // keeps this copy's `at` current (a later long-press reads it)
+    if (scheduleChanged) {
+      // A time or day edit while skipping moves the skip to the new next ring.
+      if (alarm.isSkipping()) {
+        alarm.skipUntil = AlarmMath.nextOccurrence(alarm.h, alarm.m, alarm.days, System.currentTimeMillis());
+      }
+      alarm.reschedule();  // keeps this copy's `at` current for the countdown
+      showEnabled();
+    }
     Alarm.update(activity, alarm, scheduleChanged);
     showUntil();
     changed.run();
   }
 
   /**
-   * The button says On or Off; while Off, and while skipping (Off, in red on light grey), the rest
-   * of the dialog is greyed out and inert.
+   * On/Off says the alarm's state; while Off the rest of the dialog is greyed out and inert.
+   * Skip Next is light grey with red text, under the "Skipping next." note, while the next ring is skipped.
    */
   private void showEnabled() {
     boolean skipping = alarm.isSkipping();
     skipShown = skipping;
-    boolean on = alarm.enabled && !skipping;
-    power.setText(on ? "On" : "Off");
-    power.setBackgroundColor(on ? ON_BG : skipping ? SKIP_BG : OFF_BG);
-    power.setTextColor(skipping ? SKIP_TEXT : Color.WHITE);
-    // Dim each child, not body: the "Skipping next." note must stay bright.
-    for (int i = 0; i < body.getChildCount(); i++) {
-      View c = body.getChildAt(i);
-      c.setAlpha(on || c == skipNote ? 1 : OFF_ALPHA);
-    }
+    power.setText(alarm.enabled ? "On" : "Off");
+    power.setBackgroundColor(alarm.enabled ? ON_BG : OFF_BG);
+    skip.setBackgroundColor(skipping ? SKIP_BG : SKIP_IDLE_BG);
+    skip.setTextColor(skipping ? SKIP_TEXT : Color.WHITE);
     skipNote.setVisibility(skipping ? View.VISIBLE : View.GONE);
-    setEnabledDeep(body, on);
+    body.setAlpha(alarm.enabled ? 1 : OFF_ALPHA);
+    setEnabledDeep(body, alarm.enabled);
+  }
+
+  /** Del asks first, in a pop-up over this dialog; Back or a tap outside it cancels. */
+  private void confirmDelete() {
+    closeName();
+    closeTime();
+    confirm = new Dialog(activity, android.R.style.Theme_Material_Dialog_NoActionBar);
+    confirm.setContentView(R.layout.confirm);
+    confirm.getWindow().setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+    String n = alarm.name.trim();
+    ((TextView) confirm.findViewById(R.id.question)).setText("Delete " + (n.isEmpty() ? "this alarm" : n) + "?");
+    confirm.findViewById(R.id.no).setOnClickListener(v -> confirm.dismiss());
+    confirm.findViewById(R.id.yes).setOnClickListener(v -> {
+      Alarm.delete(activity, alarm.id);
+      changed.run();
+      dismiss();
+    });
+    confirm.show();
   }
 
   private static void setEnabledDeep(View v, boolean on) {

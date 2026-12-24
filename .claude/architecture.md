@@ -1,6 +1,6 @@
 # alarms architecture
 
-Java classes in `app/src/main/java/com/hahnca/alarms/`, layouts `res/layout/main.xml` and `edit.xml`,
+Java classes in `app/src/main/java/com/hahnca/alarms/`, layouts `res/layout/main.xml`, `edit.xml` and `confirm.xml` (Del's pop-up),
 app icon `res/drawable/ic_launcher.xml` (adaptive; vector clock in `ic_launcher_clock.xml`).
 The app is labelled "Alarms", package `com.hahnca.alarms` (renamed from `com.hahnca.lock2`; changing the
 package installs a second app and loses the alarms, since they live in the app's private prefs).
@@ -16,8 +16,8 @@ installs over usbipd.
   SharedPreferences `alarms` / `list`; `load()` returns it sorted by time of day, equal times by id. `days` = bits `1 << (Calendar.DAY_OF_WEEK - 1)` (no day ticked =
   never rings, the time shows grey). `enabled` = the dialog's On/Off (JSON key `on`, absent in lists
   saved before it existed = on); an Off alarm stays in the list with `at = 0`, and `restore()` must
-  not re-arm it. `skipUntil` (JSON `skip`) = the special skip-next mode: set by a long-press on On to
-  the ring that is due (`at`); `at` then moves to the first ring after it (`AlarmMath.nextRing`), so
+  not re-arm it. `skipUntil` (JSON `skip`) = skip-next: the dialog's Skip Next sets it to
+  the ring that is due; `at` then moves to the first ring after it (`AlarmMath.nextRing`), so
   the skipped one never fires, and `isSkipping()` (= `skipUntil` still ahead) ends by itself once that
   time has passed: nothing is written back, the alarm is simply On again. `at` = next ring in epoch ms (a snooze moves it). `snoozed` (JSON `snz`) = `at` is a snooze: the app's
   snooze mode. Set by `snooze`, which keeps only ONE snoozed alarm (the earliest `at`; ties = first in list):
@@ -53,12 +53,11 @@ installs over usbipd.
     so Clock-app alarms count; two lines: `"Next Alarm:"` in amber + our alarm's name in white, and `"EEE HH:mm in h hrs and m mins"` in white).
 - **EditDialog** — live edits, no save button: name (EditText that is only focusable after a
   tap), time (text; tap opens the dialog's own big keypad with a backspace key right of 0, entry rules in AlarmMath; starts with the alarm's current time (4 digits), the place the next digit goes in black on amber (`AlarmMath.nextPlace`), so typing a digit starts over left to right, backspace trims from the right, and closing without typing keeps the time; saved when all four are in, or as shown ("7" -> 07:00) when the entry closes half typed (Close, Back, tap on name or On/Off)), day
-  checkboxes + All Days, a "Next alarm: h hrs and m mins" row ("1 hr", "1 min" in the singular) under the time, with "Skipping next." in red above it while skipping (kept at full strength although the rest is dimmed: `showEnabled` dims body's children one by one; the tick calls it again when the skip ends, so Off button, note and dimming clear by themselves) (redrawn every second by
+  checkboxes, then All Days | Skip Next side by side (Skip Next toggles the skip; light grey with red text while skipping; the dialog stays live, and a time or day edit moves the skip to the new next ring, in `save`), a "Next alarm: h hrs and m mins" row ("1 hr", "1 min" in the singular) under the time, with "Skipping next." in red above it while skipping (the tick calls `showEnabled` again when the skip ends, so note and button colour clear by themselves) (redrawn every second by
   a Handler tick from `onStart` to `onStop`; minutes round up like subtracting clock faces; "none"
   when Off or no day ticked; gray dashes while a typed time is unfinished), then a button row: On/Off (its label is the alarm's state; while Off the
-  rest of the dialog is greyed out and inert via `setEnabledDeep`; tap toggles; a long-press, only
-  from plain On, starts the skip: "Off" in red on light grey, dialog greyed like Off; a tap or
-  long-press while skipping, or while Off, goes back to On), Del (deletes without asking) and Close. Copies back only edited fields (`Alarm.update`), so a
+  rest of the dialog is greyed out and inert via `setEnabledDeep`; tap toggles, and drops a skip), Del (asks first in a second
+  Dialog, `confirm`, which `onStop` dismisses along with this one) and Close. Copies back only edited fields (`Alarm.update`), so a
   ring that happens while it is open isn't undone; time/day edits reschedule (dropping a snooze).
 - **BootReceiver** — BOOT_COMPLETED / MY_PACKAGE_REPLACED -> `Alarm.restore` (alarms vanish on
   reboot and reinstall). MainActivity.onCreate calls it too.

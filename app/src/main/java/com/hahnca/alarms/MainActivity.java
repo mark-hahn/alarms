@@ -174,7 +174,7 @@ public class MainActivity extends Activity {
   /**
    * Two lines per alarm. First: name, then time (grey when no day is ticked, i.e. it never rings).
    * Second: the seven weekdays, the alarm's days bright and the others dim. A whole row is greyed
-   * out when the alarm is Off; while it skips its next ring (long-press On) all its text is red,
+   * out when the alarm is Off; while it skips its next ring (the dialog's Skip Next) all its text is red,
    * with a third line "Skipping next.".
    */
   private void fillList() {
