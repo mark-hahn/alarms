@@ -24,8 +24,7 @@ Architecture note: `.claude/architecture.md`.
 - App label `Alarms`, package `com.hahnca.alarms`, minSdk 34, built locally on this WSL box (SDK at `/root/Android/sdk`).
 - `./run` -> `./deploy`: builds the APK, installs it on the phone on adb, grants the notification,
   full-screen and "display over other apps" permissions. Several phones on adb: `./deploy <serial>`.
-- Over wifi ("all 3 phones" = Pixel 9a, 7a, 6a): from this laptop, scan 192.168.1.1-254 for port 5555,
-  `adb connect <ip>:5555`, match `ro.serialno` (serials and gotchas: "Phone APK over wifi, no cable" in
-  `/root/apps/tv/.claude/architecture.md`), `./deploy <ip>:5555`, then `adb disconnect`. A phone that
+- Over wifi ("all 3 phones" = Pixel 9a, 7a, 6a): from this laptop, the `phone-deploy` skill's
+  `phones scan`, then for each phone `./deploy <address it printed>` and `adb disconnect` that address. A phone that
   isn't found has adb off tcp (rebooted): on the cable, `adb -s <serial> tcpip 5555`. Never uninstall on a
   signature mismatch: that wipes its alarms.
